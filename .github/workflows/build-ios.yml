@@ -1,0 +1,145 @@
+name: Build KOReader iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build mode: hezi-upstream (recommended) or custom-xcodegen"
+        required: true
+        default: "hezi-upstream"
+        type: choice
+        options:
+          - hezi-upstream
+          - custom-xcodegen
+      koreader_version:
+        description: "KOReader release tag (for custom-xcodegen APK asset download if no local APK)"
+        required: false
+        default: "v2026.07.1"
+        type: string
+  push:
+    branches: [ main ]
+    paths:
+      - "ios/**"
+      - "scripts/**"
+      - "project.yml"
+      - ".github/workflows/build-ios.yml"
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA (ARM64)
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout KOReader-iOS
+        uses: actions/checkout@v4
+
+      - name: Select Xcode & Show SDK Info
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Install Build Dependencies via Homebrew
+        run: |
+          brew update
+          brew install cmake ninja autoconf automake libtool pkg-config gettext nasm p7zip meson xcodegen
+
+      # -----------------------------------------------------------------------
+      # MODE 1: hezi/koreader-ios + hezi/koreader-base-ios (Proven full iOS port)
+      # -----------------------------------------------------------------------
+      - name: Build via hezi/koreader-ios (make TARGET=ios)
+        if: ${{ (github.event.inputs.build_mode || 'hezi-upstream') == 'hezi-upstream' }}
+        run: |
+          set -euo pipefail
+          git clone --recursive https://github.com/hezi/koreader-ios.git build/hezi-koreader-ios
+          cd build/hezi-koreader-ios
+
+          # Build full iOS native stack + LuaJIT bytecode + Xcode project
+          make TARGET=ios -j"$(sysctl -n hw.ncpu)"
+
+          # Locate generated Xcode project
+          XCODEPROJ="$(find . -maxdepth 4 -name '*.xcodeproj' | head -n 1)"
+          if [ -z "${XCODEPROJ}" ]; then
+            echo "ERROR: Could not find generated .xcodeproj in hezi/koreader-ios"
+            find . -maxdepth 3
+            exit 1
+          fi
+          echo "Found Xcode project: ${XCODEPROJ}"
+
+          SCHEME="$(xcodebuild -list -project "${XCODEPROJ}" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')"
+          echo "Building scheme: ${SCHEME}"
+
+          xcodebuild \
+            -project "${XCODEPROJ}" \
+            -scheme "${SCHEME}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath "${GITHUB_WORKSPACE}/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      # -----------------------------------------------------------------------
+      # MODE 2: Custom XcodeGen + IOSBridge + v2026.07.1 APK Lua Frontend
+      # -----------------------------------------------------------------------
+      - name: Build via custom-xcodegen (IOSBridge + v2026.07.1)
+        if: ${{ github.event.inputs.build_mode == 'custom-xcodegen' }}
+        env:
+          KO_VER: ${{ github.event.inputs.koreader_version || 'v2026.07.1' }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+
+          # 1. Cross-compile iOS ARM64 native libraries (libkoreader-monolibtic.dylib, SDL3, LuaJIT)
+          ./scripts/build-deps-ios.sh
+
+          # 2. Obtain KOReader APK if not already present
+          APK_FILE=""
+          for f in *.apk ../koreader-android-*.apk; do
+            if [ -f "$f" ]; then APK_FILE="$f"; break; fi
+          done
+          if [ -z "${APK_FILE}" ]; then
+            APK_FILE="build/koreader-android-arm64-${KO_VER}.apk"
+            curl -fSL "https://github.com/koreader/koreader/releases/download/${KO_VER}/koreader-android-arm64-${KO_VER}.apk" -o "${APK_FILE}"
+          fi
+
+          # 3. Extract v2026.07.1 Lua frontend & overlay ios/lua/
+          ./scripts/extract-apk-assets.sh "${APK_FILE}"
+
+          # 4. Generate Xcode project & compile unsigned Release-iphoneos .app
+          xcodegen generate
+          xcodebuild \
+            -project KOReader.xcodeproj \
+            -scheme KOReader \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath "${GITHUB_WORKSPACE}/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Unsigned IPA (AltStore / SideStore / Sideloadly)
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package-ipa.sh
+          APP_BUNDLE="$(find "${GITHUB_WORKSPACE}/build/DerivedData" -name '*.app' -type d | head -n 1)"
+          if [ -z "${APP_BUNDLE}" ]; then
+            echo "ERROR: Built .app bundle not found!"
+            exit 1
+          fi
+          echo "Packaging app bundle: ${APP_BUNDLE}"
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          ./scripts/package-ipa.sh "${APP_BUNDLE}" "${GITHUB_WORKSPACE}/dist/KOReader-iOS-${{ github.event.inputs.koreader_version || 'v2026.07.1' }}.ipa"
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KOReader-iOS-IPA
+          path: dist/*.ipa
+          retention-days: 90

@@ -1,0 +1,112 @@
+name: KOReader
+options:
+  bundleIdPrefix: org.koreader
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "15.0"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+settings:
+  base:
+    PRODUCT_NAME: KOReader
+    MARKETING_VERSION: "2026.07.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: NO
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    CLANG_ENABLE_MODULES: YES
+    CLANG_ENABLE_OBJC_ARC: YES
+    ENABLE_BITCODE: NO
+    DEAD_CODE_STRIPPING: NO
+    STRIP_STYLE: debugging
+    # Preserve exported C symbols (IOSBridge ko_ios_*) so LuaJIT ffi.C can resolve them at runtime
+    EXPORTED_SYMBOLS_FILE: ""
+    OTHER_LDFLAGS:
+      - "-ObjC"
+      - "-Wl,-export_dynamic"
+      - "-lc++"
+      - "-lz"
+      - "-liconv"
+      - "-lbz2"
+    LD_RUNPATH_SEARCH_PATHS:
+      - "$(inherited)"
+      - "@executable_path/Frameworks"
+    HEADER_SEARCH_PATHS:
+      - "$(inherited)"
+      - "$(PROJECT_DIR)/build/ios-deps/include"
+      - "$(PROJECT_DIR)/build/ios-deps/include/luajit-2.1"
+      - "$(PROJECT_DIR)/ios/src"
+    LIBRARY_SEARCH_PATHS:
+      - "$(inherited)"
+      - "$(PROJECT_DIR)/build/ios-deps/lib"
+    FRAMEWORK_SEARCH_PATHS:
+      - "$(inherited)"
+      - "$(PROJECT_DIR)/build/ios-deps/frameworks"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+
+targets:
+  KOReader:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: ios/src
+      - path: ios/LaunchScreen.storyboard
+      - path: build/koreader-bundle
+        type: folder
+        buildPhase: resources
+        optional: true
+    info:
+      path: ios/Info.plist
+    entitlements:
+      path: ios/KOReader.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.koreader.ios
+        INFOPLIST_FILE: ios/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ios/KOReader.entitlements
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lluajit-5.1"
+          - "-lSDL3"
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreMotion.framework
+      - sdk: CoreHaptics.framework
+      - sdk: CoreAudio.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: GameController.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: Security.framework
+      - sdk: MobileCoreServices.framework
+      - framework: build/ios-deps/frameworks/libSDL3.dylib
+        embed: true
+        codeSign: false
+        optional: true
+      - framework: build/ios-deps/frameworks/libkoreader-monolibtic.dylib
+        embed: true
+        codeSign: false
+        optional: true
+    postBuildScripts:
+      - name: Embed KOReader Native Dylibs
+        script: |
+          set -e
+          FRAMEWORKS_DIR="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
+          mkdir -p "${FRAMEWORKS_DIR}"
+          for dylib in "${PROJECT_DIR}/build/ios-deps/frameworks/"*.dylib; do
+            if [ -f "$dylib" ]; then
+              cp -f "$dylib" "${FRAMEWORKS_DIR}/"
+              name="$(basename "$dylib")"
+              install_name_tool -id "@rpath/${name}" "${FRAMEWORKS_DIR}/${name}" || true
+            fi
+          done

@@ -1,0 +1,9 @@
+build/
+dist/
+*.xcodeproj/
+*.xcworkspace/
+*.ipa
+*.apk
+.DS_Store
+xcuserdata/
+DerivedData/
