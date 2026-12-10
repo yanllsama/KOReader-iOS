@@ -68,6 +68,16 @@ jobs:
           # Build full iOS native stack + KOReader.xcodeproj
           make TARGET=ios xcodeproj
 
+          # Generate platform/ios/Info.plist from Info.plist.in (required by xcodebuild)
+          if [ ! -f "platform/ios/Info.plist" ] && [ -f "platform/ios/Info.plist.in" ]; then
+            KO_REV="$(cat git-rev 2>/dev/null || echo '2026.07.1')"
+            KO_VER_CLEAN="${KO_REV#v}"
+            # Ensure CFBundleShortVersionString is numeric (e.g. 2026.07.1)
+            KO_VER_CLEAN="$(echo "${KO_VER_CLEAN}" | sed -E 's/^([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')"
+            sed "s|@VERSION@|${KO_VER_CLEAN}|g" platform/ios/Info.plist.in > platform/ios/Info.plist
+            echo "Generated platform/ios/Info.plist (version=${KO_VER_CLEAN})"
+          fi
+
           # Build unsigned Release .app for arm64 iOS
           xcodebuild \
             -project KOReader.xcodeproj \
