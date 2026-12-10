@@ -43,39 +43,37 @@ jobs:
       - name: Install Build Dependencies via Homebrew
         run: |
           brew update
-          brew install cmake ninja autoconf automake libtool pkg-config gettext nasm p7zip meson xcodegen
+          brew install autoconf automake bash binutils cmake coreutils findutils \
+            gettext gnu-getopt libtool make meson nasm ninja pkgconf sdl3 \
+            util-linux xcodegen p7zip
 
       # -----------------------------------------------------------------------
       # MODE 1: hezi/koreader-ios + hezi/koreader-base-ios (Proven full iOS port)
       # -----------------------------------------------------------------------
-      - name: Build via hezi/koreader-ios (make TARGET=ios)
+      - name: Build via hezi/koreader-ios (make TARGET=ios xcodeproj)
         if: ${{ (github.event.inputs.build_mode || 'hezi-upstream') == 'hezi-upstream' }}
         run: |
           set -euo pipefail
-          git clone --recursive https://github.com/hezi/koreader-ios.git build/hezi-koreader-ios
+          BREW_PREFIX="$(brew --prefix)"
+          export PATH="${BREW_PREFIX}/opt/findutils/libexec/gnubin:${BREW_PREFIX}/opt/gnu-getopt/bin:${BREW_PREFIX}/opt/make/libexec/gnubin:${BREW_PREFIX}/opt/util-linux/bin:${BREW_PREFIX}/opt/coreutils/libexec/gnubin:${PATH}"
+          make --version
+
+          git clone --recurse-submodules https://github.com/hezi/koreader-ios.git build/hezi-koreader-ios
           cd build/hezi-koreader-ios
 
-          # Build full iOS native stack + LuaJIT bytecode + Xcode project
-          make TARGET=ios -j"$(sysctl -n hw.ncpu)"
-
-          # Locate generated Xcode project
-          XCODEPROJ="$(find . -maxdepth 4 -name '*.xcodeproj' | head -n 1)"
-          if [ -z "${XCODEPROJ}" ]; then
-            echo "ERROR: Could not find generated .xcodeproj in hezi/koreader-ios"
-            find . -maxdepth 3
-            exit 1
+          if [ -x "./platform/ios/check-prereqs.sh" ]; then
+            ./platform/ios/check-prereqs.sh
           fi
-          echo "Found Xcode project: ${XCODEPROJ}"
 
-          SCHEME="$(xcodebuild -list -project "${XCODEPROJ}" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')"
-          echo "Building scheme: ${SCHEME}"
+          # Build full iOS native stack + KOReader.xcodeproj
+          make TARGET=ios xcodeproj
 
+          # Build unsigned Release .app for arm64 iOS
           xcodebuild \
-            -project "${XCODEPROJ}" \
-            -scheme "${SCHEME}" \
+            -project KOReader.xcodeproj \
+            -scheme KOReader \
             -configuration Release \
-            -sdk iphoneos \
-            -arch arm64 \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath "${GITHUB_WORKSPACE}/build/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
